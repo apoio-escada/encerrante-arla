@@ -34,9 +34,10 @@ var GERAL_PADRAO = [
   ['EMAIL_SO_ALERTAS', 'NÃO', 'SIM = só envia e-mail quando houver alerta'],
   ['FOTO_MODO', 'CAMERA', 'CAMERA = fotos da fita e dos relógios só pela câmera, no ato do registro · LIVRE = pode anexar arquivo/galeria do celular'],
   ['FOTOS_LINK_PUBLICO', 'SIM', 'SIM = foto abre para quem tem o link'],
-  ['PASTA_FOTOS_ID', '', 'Preenchido automaticamente']
+  ['PASTA_FOTOS_ID', '', 'Preenchido automaticamente'],
+  ['MODO_LOGIN', 'PIN_E_CODIGO', 'PIN_E_CODIGO = entra com o PIN do posto (como antes) ou com o código do colaborador · CODIGO = só com o código (login único)']
 ];
-var GERAL_EDITAVEIS = ['EMAIL_AUDITORIA', 'TOLERANCIA_LITROS', 'DIAS_PENDENCIA', 'EMAIL_SO_ALERTAS', 'FOTO_MODO'];
+var GERAL_EDITAVEIS = ['EMAIL_AUDITORIA', 'TOLERANCIA_LITROS', 'DIAS_PENDENCIA', 'EMAIL_SO_ALERTAS', 'FOTO_MODO', 'MODO_LOGIN'];
 
 // ======================= UTILITÁRIOS =======================
 function str_(v) { return v == null ? '' : String(v).trim(); }
@@ -145,7 +146,8 @@ function lerConfig_() {
     tolerancia: Number(geral.TOLERANCIA_LITROS) || 5, diasPend: Number(geral.DIAS_PENDENCIA) || 7,
     email: str_(geral.EMAIL_AUDITORIA), soAlertas: /^s/i.test(str_(geral.EMAIL_SO_ALERTAS)),
     fotoModo: /^l/i.test(str_(geral.FOTO_MODO)) ? 'LIVRE' : 'CAMERA',
-    fotosPublicas: !/^n/i.test(str_(geral.FOTOS_LINK_PUBLICO) || 'SIM')
+    fotosPublicas: !/^n/i.test(str_(geral.FOTOS_LINK_PUBLICO) || 'SIM'),
+    modoLogin: /^cod/i.test(str_(geral.MODO_LOGIN)) ? 'CODIGO' : 'PIN_E_CODIGO'
   };
   // regras por posto (vazio = usa o padrão da aba Config Geral)
   postos.forEach(function (p) {
@@ -201,7 +203,7 @@ function configAdmin_(cfg) {
         fotoModo: p.fotoModo, tolerancia: p.tolerancia, soAlertas: p.soAlertas,
         bicos: p.bicos.map(function (b) { return { n: b.n, d: b.d, obrig: b.obrig }; }), lideres: p.lideres };
     }),
-    geral: { EMAIL_AUDITORIA: cfg.email, TOLERANCIA_LITROS: cfg.tolerancia, DIAS_PENDENCIA: cfg.diasPend, EMAIL_SO_ALERTAS: cfg.soAlertas ? 'SIM' : 'NÃO', FOTO_MODO: cfg.fotoModo }
+    geral: { EMAIL_AUDITORIA: cfg.email, TOLERANCIA_LITROS: cfg.tolerancia, DIAS_PENDENCIA: cfg.diasPend, EMAIL_SO_ALERTAS: cfg.soAlertas ? 'SIM' : 'NÃO', FOTO_MODO: cfg.fotoModo, MODO_LOGIN: cfg.modoLogin }
   };
 }
 
@@ -225,7 +227,7 @@ function doGet(e) {
   var a = (e && e.parameter && e.parameter.action) || '';
   if (a === 'config') return json_(configLegada_());
   if (a === 'postos') return json_(listaPostos_());
-  return json_({ ok: true, app: 'Encerrante ARLA', versao: 3.4, hora: new Date().toISOString() });
+  return json_({ ok: true, app: 'Encerrante ARLA', versao: 3.5, hora: new Date().toISOString() });
 }
 
 function doPost(e) {
@@ -250,11 +252,13 @@ function doPost(e) {
 }
 
 function listaPostos_() {
-  return { ok: true, postos: lerConfig_().postos.filter(function (p) { return p.ativo; }).map(function (p) { return p.posto; }) };
+  var cfg = lerConfig_();
+  return { ok: true, modoLogin: cfg.modoLogin, postos: cfg.postos.filter(function (p) { return p.ativo; }).map(function (p) { return p.posto; }) };
 }
 
 function loginPosto_(posto, pin) {
   var cfg = lerConfig_(), p = cfg.idx[str_(posto)];
+  if (cfg.modoLogin === 'CODIGO') return { ok: false, erro: 'Este app agora usa só o login com o código do colaborador. Toque em "Entrar com meu código".', soCodigo: true };
   if (!p || !p.ativo) return { ok: false, erro: 'Posto não encontrado.' };
   var ch = 'posto_' + p.posto;
   if (bloqueado_(ch)) return { ok: false, erro: 'Muitas tentativas. Aguarde 15 minutos.' };
@@ -280,7 +284,7 @@ function infoPosto_(p, cfg) {
   return {
     ok: true, posto: p.posto, temPin: !!p.pin, horarios: p.horarios, obrigatorios: p.obrigatorios,
     bicos: p.bicos.map(function (b) { return { n: b.n, d: b.d, obrig: b.obrig }; }), lideres: p.lideres,
-    tolerancia: p.tolerancia, fotoModo: p.fotoModo, ultimas: ult, ultimosRegistros: lista.slice(0, 8), pendencias: pend, atualizado: new Date().toISOString()
+    tolerancia: p.tolerancia, fotoModo: p.fotoModo, modoLogin: cfg.modoLogin, ultimas: ult, ultimosRegistros: lista.slice(0, 8), pendencias: pend, atualizado: new Date().toISOString()
   };
 }
 

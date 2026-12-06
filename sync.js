@@ -34,7 +34,7 @@
     const to = ctrl ? setTimeout(() => ctrl.abort(), 90000) : null;
     try {
       // text/plain evita "preflight" CORS no Apps Script
-      const r = await fetch(url, { method: 'POST', body: JSON.stringify({ action: 'registrar', pin: item.pin, registro: item.payload }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, redirect: 'follow', signal: ctrl ? ctrl.signal : undefined });
+      const r = await fetch(url, { method: 'POST', body: JSON.stringify({ action: 'registrar', pin: item.pin, tok: item.tok, registro: item.payload }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, redirect: 'follow', signal: ctrl ? ctrl.signal : undefined });
       const txt = await r.text();
       let j; try { j = JSON.parse(txt); } catch (e) { throw new Error('Resposta inválida do servidor (HTTP ' + r.status + ')'); }
       if (!j.ok) { const e = new Error(j.erro || 'Erro no servidor'); e.definitivo = !!j.definitivo; throw e; }

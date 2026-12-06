@@ -175,10 +175,16 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--lj);border-color
   <section id="tela-login" class="oculto">
     <div class="card">
       <h2>🔑 Entrar</h2>
-      <div class="dica">Entre com o seu <b>código de colaborador</b> e a sua senha (o mesmo login do Parciais, Comanda e Troca de Óleo). O registro sai no seu nome. O PIN do posto não é mais usado.</div>
+      <div class="dica">Entre com o seu <b>código de colaborador</b> e a sua senha (o mesmo login do Parciais, Comanda e Troca de Óleo). O registro sai no seu nome.</div>
       <div id="lgEscolha" class="oculto"><label class="req" for="lgPosto">Posto</label><select id="lgPosto"></select></div>
       <div style="margin-top:14px"><button class="btn pri" id="btnLogin">Entrar com meu código</button></div>
       <div class="dica" style="margin-top:8px" id="lgQuem"></div>
+      <div id="lgPinBox" class="oculto" style="margin-top:18px;border-top:1px solid var(--borda);padding-top:12px">
+        <div class="dica"><b>Ou entre com o PIN do posto</b> (como antes: escolhe o líder na lista).</div>
+        <label class="req" for="lgPostoPin">Posto</label><select id="lgPostoPin"></select>
+        <label class="req" for="lgPin">PIN do posto</label><input type="password" id="lgPin" inputmode="numeric" autocomplete="off">
+        <div style="margin-top:10px"><button class="btn" id="btnLoginPin">Entrar com o PIN</button></div>
+      </div>
       <div class="dica" style="margin-top:8px">Precisa de internet só nesta etapa.</div>
     </div>
   </section>
@@ -235,6 +241,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--lj);border-color
         <label for="gEmailAud">E-mails da auditoria — recebem todos os envios</label>
         <textarea id="gEmailAud" placeholder="email1@pichilau.com.br, email2@..."></textarea>
         <label for="gDias">Dias para pendências (resumo da auditoria)</label><input type="number" id="gDias" min="1" max="60">
+        <label for="gModoLogin">Como os líderes entram no app</label><select id="gModoLogin"><option value="PIN_E_CODIGO">PIN do posto (como antes) ou código do colaborador</option><option value="CODIGO">Só código do colaborador (login único)</option></select>
         <div class="dica">Modo da foto, tolerância e e-mail só com alerta agora ficam em cada posto (cartão "Regras do posto"), com o botão "Aplicar a outros postos".</div>
       </div>
       <div class="card">
@@ -270,7 +277,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--lj);border-color
 <script>
 (function(){
 'use strict';
-const C = self.APP_CONFIG, VERSAO = '2.4';
+const C = self.APP_CONFIG, VERSAO = '2.5';
 const $ = s => document.querySelector(s);
 const ls = {
   get(k, d){ try{ const v = localStorage.getItem('enc_'+k); return v==null ? d : JSON.parse(v); }catch(e){ return d; } },
@@ -302,7 +309,7 @@ async function api(body){
 }
 
 // ================= ESTADO DO APARELHO =================
-let aparelho = ls.get('aparelho2', null);   // {posto, tok, nome} (2.4: login único)
+let aparelho = ls.get('aparelho2', null);   // {posto, tok, nome} (login único) ou {posto, pin} (PIN do posto, se o admin permitir)
 let cfgPosto = ls.get('cfgPosto', null);    // configuração do posto logado
 (function migrarV1(){
   if(aparelho) return;
@@ -314,13 +321,23 @@ let cfgPosto = ls.get('cfgPosto', null);    // configuração do posto logado
   if(p1) cfgPosto = { posto:a1.posto, horarios:hs, obrigatorios:[], bicos:p1.bicos.map(b=>({n:b.n,d:b.d,obrig:[]})), lideres: a1.lider?[a1.lider]:[], ultimas:(c1&&c1.ultimas&&c1.ultimas[a1.posto])||{}, pendencias:[], ultimosRegistros:[], provisorio:true };
   if(cfgPosto) ls.set('cfgPosto', cfgPosto);
 })();
-const logado = () => !!(aparelho && aparelho.posto && aparelho.tok && cfgPosto && LU.sessao() && LU.token() === aparelho.tok);
+const modoLogin = () => ls.get('modoLogin', 'PIN_E_CODIGO');
+const logado = () => !!(aparelho && aparelho.posto && cfgPosto && (aparelho.tok ? (LU.sessao() && LU.token() === aparelho.tok) : (aparelho.pin !== undefined && modoLogin() !== 'CODIGO')));
 
-async function carregarPostos(){ const q=$('#lgQuem'); if(q){ const p=LU.pessoa(); q.textContent = p ? 'Conectado como '+p.nome+' (código '+p.codigo+').' : ''; } }
+async function carregarPostos(){
+  const q=$('#lgQuem'); if(q){ const p=LU.pessoa(); q.textContent = p ? 'Conectado como '+p.nome+' (código '+p.codigo+').' : ''; }
+  let lista = ls.get('listaPostos', null) || (C.POSTOS_PADRAO||[]).map(p=>p.posto);
+  const preencher = () => { const s=$('#lgPostoPin'); s.innerHTML = '<option value="">Selecione…</option>' + lista.map(p=>`<option>${esc(p)}</option>`).join(''); if(aparelho) s.value = aparelho.posto; $('#lgPinBox').classList.toggle('oculto', modoLogin()==='CODIGO'); };
+  preencher();
+  if(!navigator.onLine || !servidorOk()) return;
+  try{ const j = await api({action:'postos'}); if(j.ok){ lista = j.postos; ls.set('listaPostos', lista); ls.set('modoLogin', j.modoLogin||'PIN_E_CODIGO'); preencher(); } }catch(e){}
+}
 async function atualizarPosto(avisar){
   if(!aparelho || !navigator.onLine || !servidorOk()) { if(avisar) toast('Sem internet agora.'); return false; }
   try{
-    const j = await api({action:'loginLU', posto:aparelho.posto, tok:aparelho.tok});
+    const j = aparelho.tok ? await api({action:'loginLU', posto:aparelho.posto, tok:aparelho.tok}) : await api({action:'loginPosto', posto:aparelho.posto, pin:aparelho.pin});
+    if(j.modoLogin) ls.set('modoLogin', j.modoLogin);
+    if(j.soCodigo){ aparelho=null; ls.del('aparelho2'); montarTudo(); trocarTela('login'); toast(j.erro, 6000); return false; }
     if(j.ok && !j.escolher){ cfgPosto = j; aparelho.nome = j.nome; ls.set('aparelho2', aparelho); ls.set('cfgPosto', j); montarTudo(); if(avisar) toast('Informações do posto atualizadas.'); return true; }
     if(j.erro==='SESSAO'){ aparelho=null; ls.del('aparelho2'); montarTudo(); trocarTela('login'); return false; }
     if(avisar || (cfgPosto && cfgPosto.provisorio)) toast('Posto: '+(j.erro||'erro')+' Entre novamente pelo menu.', 6000);
@@ -344,6 +361,35 @@ $('#btnLogin').onclick = async () => {
   }catch(e){ toast('Falha de conexão. Tente de novo.'); }
   finally{ $('#btnLogin').disabled = false; }
 };
+
+$('#btnLoginPin').onclick = async () => {
+  const posto = $('#lgPostoPin').value, pin = $('#lgPin').value.trim();
+  if(!posto){ toast('Escolha o posto.'); return; }
+  if(!navigator.onLine){ toast('Precisa de internet para entrar.'); return; }
+  $('#btnLoginPin').disabled = true;
+  try{
+    const j = await api({action:'loginPosto', posto, pin});
+    if(!j.ok){ toast(j.erro||'Não foi possível entrar.', 6000); return; }
+    const trocou = !aparelho || aparelho.posto !== posto;
+    aparelho = {posto, pin}; ls.set('aparelho2', aparelho); cfgPosto = j; ls.set('cfgPosto', j);
+    if(trocou){ limparRascunho(); }
+    $('#lgPin').value=''; montarTudo(); trocarTela('registro'); toast('Bem-vindo ao '+posto+'.');
+  }catch(e){ toast('Falha de conexão. Tente de novo.'); }
+  finally{ $('#btnLoginPin').disabled = false; }
+};
+/** Já entrou com o código em outro app deste aparelho: entra sozinho no Encerrante. */
+async function entrarAutomatico(){
+  const ses = LU.sessao(); if(!ses || !navigator.onLine || !servidorOk()) return;
+  if(aparelho && aparelho.tok === ses.tok) return;
+  try{
+    const j = await api({action:'loginLU', tok:ses.tok, posto:(aparelho&&aparelho.posto)||''});
+    if(!j.ok || j.escolher) return;
+    const trocou = !aparelho || aparelho.posto !== j.posto;
+    aparelho = {posto:j.posto, tok:ses.tok, nome:j.nome}; ls.set('aparelho2', aparelho); cfgPosto = j; ls.set('cfgPosto', j);
+    if(trocou) limparRascunho();
+    montarTudo(); if(!$('#tela-login').classList.contains('oculto')) trocarTela('registro'); toast('Entrou como '+(j.nome||'')+'.');
+  }catch(e){}
+}
 
 // ================= FORMULÁRIO =================
 let turnoSel = '', fotosFita = [], anexos = [], estadoBicos = {};
@@ -514,7 +560,7 @@ $('#btnSalvar').onclick = async () => {
   if(!bicos.length && !erros.length) erros.push('pelo menos um bico');
   if(erros.length){ toast('Falta: '+erros.join(', ')+'.', 6000); return; }
   if(new Date(data+'T12:00:00') > new Date(Date.now()+86400000)){ toast('Data no futuro. Confira.'); return; }
-  const item = { id: uid(), criadoEm: new Date().toISOString(), status:'pendente', tentativas:0, tok: aparelho.tok,
+  const item = { id: uid(), criadoEm: new Date().toISOString(), status:'pendente', tentativas:0, tok: aparelho.tok, pin: aparelho.tok ? undefined : aparelho.pin,
     payload: { id:null, posto:aparelho.posto, data, turno:turnoSel, lider, obsGeral:$('#obsGeral').value.trim(), preenchidoEm:new Date().toISOString(), fotosFita: fotosFita.map(f=>f.dataUrl), anexos: anexos.map(f=>f.dataUrl), bicos, app:'pwa-'+VERSAO } };
   item.payload.id = item.id;
   $('#btnSalvar').disabled = true;
@@ -563,7 +609,7 @@ async function atualizarLista(){
     ${(i.resposta&&i.resposta.alertas&&i.resposta.alertas.length)?'<br><small style="color:var(--warn)">'+i.resposta.alertas.map(esc).join('<br>')+'</small>':''}
     ${i.status==='recusado'?`<br><button class="btn peq" style="margin-top:6px" data-retry="${i.id}">Tentar de novo</button>`:''}</div>`).join('') : '<p class="dica">Nenhum registro ainda.</p>';
 }
-$('#lista').addEventListener('click', async e=>{ const id=e.target.dataset.retry; if(!id) return; const it=(await Fila.listar()).find(x=>x.id===id); if(!it) return; it.status='pendente'; if(aparelho&&aparelho.tok){ it.tok=aparelho.tok; delete it.pin; } await Fila.salvar(it); sincronizar(true); });
+$('#lista').addEventListener('click', async e=>{ const id=e.target.dataset.retry; if(!id) return; const it=(await Fila.listar()).find(x=>x.id===id); if(!it) return; it.status='pendente'; if(aparelho&&aparelho.tok){ it.tok=aparelho.tok; delete it.pin; } else if(aparelho){ it.pin=aparelho.pin; delete it.tok; } await Fila.salvar(it); sincronizar(true); });
 function atualizarSelo(pend){
   const s=$('#selo'); const on=navigator.onLine;
   if(pend===undefined) pend = +($('#qtdPend').textContent.replace(/\D/g,'')||0);
@@ -624,7 +670,7 @@ $('#btnAdmEntrar').onclick = async () => {
 function abrirPainel(){
   $('#admLogin').classList.add('oculto'); $('#admPainel').classList.remove('oculto');
   const g = adm.geral||{};
-  $('#gEmailAud').value = g.EMAIL_AUDITORIA||''; $('#gDias').value = g.DIAS_PENDENCIA||7; $('#gNovaSenha').value=''; $('#gNovaSenha2').value=''; $('#gEmailAdm').value=''; $('#gEmailAdmAtual').textContent = admEmail||'—';
+  $('#gEmailAud').value = g.EMAIL_AUDITORIA||''; $('#gDias').value = g.DIAS_PENDENCIA||7; $('#gModoLogin').value = g.MODO_LOGIN==='CODIGO'?'CODIGO':'PIN_E_CODIGO'; $('#gNovaSenha').value=''; $('#gNovaSenha2').value=''; $('#gEmailAdm').value=''; $('#gEmailAdmAtual').textContent = admEmail||'—';
   montarAdmSel(); montarAdmPosto(); $('#admStatus').textContent='';
 }
 function sairAdmin(){ adm=null; admSenha=''; $('#admPainel').classList.add('oculto'); $('#admLogin').classList.remove('oculto'); }
@@ -777,13 +823,13 @@ function aplicarSecao(sec, src, t, campos, modo){
   }
 }
 $('#admPosto').addEventListener('keydown', e=>{ if(e.key==='Enter' && (e.target.id==='novoH'||e.target.id==='novoL')){ e.preventDefault(); $(e.target.id==='novoH'?'#addH':'#addL').click(); } });
-['#gEmailAud','#gDias','#gNovaSenha','#gNovaSenha2','#gEmailAdm'].forEach(s=>$(s).addEventListener('input', sujo));
+['#gEmailAud','#gDias','#gNovaSenha','#gNovaSenha2','#gEmailAdm'].forEach(s=>$(s).addEventListener('input', sujo)); $('#gModoLogin').addEventListener('change', sujo);
 $('#btnAdmSalvar').onclick = async () => {
   for(const p of adm.postos){
     if(!String(p.posto||'').trim()){ toast('Há posto sem nome.'); return; }
     const vistos={}; for(const b of (p.bicos||[])){ const n=String(b.n||'').trim(); if(!n){ toast('Bico sem número no posto '+p.posto+'.'); return; } if(vistos[n]){ toast('Bico '+n+' repetido no posto '+p.posto+'.'); return; } vistos[n]=1; }
   }
-  adm.geral = { EMAIL_AUDITORIA:$('#gEmailAud').value, DIAS_PENDENCIA:Number($('#gDias').value)||7 };
+  adm.geral = { EMAIL_AUDITORIA:$('#gEmailAud').value, DIAS_PENDENCIA:Number($('#gDias').value)||7, MODO_LOGIN:$('#gModoLogin').value };
   const nova = $('#gNovaSenha').value, novoEmail = $('#gEmailAdm').value.trim();
   if(nova && nova.length<6){ toast('A nova senha precisa de pelo menos 6 caracteres.'); return; }
   if(nova && nova!==$('#gNovaSenha2').value){ toast('As novas senhas não conferem.'); return; }
@@ -823,7 +869,7 @@ $('#sobre').innerHTML = 'Versão ' + VERSAO + ' · Servidor: ' + (servidorOk() ?
 carregarRascunho(); montarTudo(); atualizarLista();
 trocarTela(/^#admin/i.test(location.hash) ? 'admin' : (logado() ? 'registro' : 'login'));
 window.addEventListener('hashchange', ()=>{ if(/^#admin/i.test(location.hash)) trocarTela('admin'); });
-atualizarPosto(); sincronizar(); carregarPostos();
+atualizarPosto(); sincronizar(); carregarPostos(); entrarAutomatico();
 if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
 })();
 </script>

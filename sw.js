@@ -1,5 +1,5 @@
 // Service worker: deixa o app abrir sem internet e envia a fila quando o sinal volta.
-const CACHE = 'encerrante-arla-v8';
+const CACHE = 'encerrante-arla-v9';
 const ARQUIVOS = ['./', './index.html', './config.js', './sync.js', './sync.js?v=2.4', '../parciais-venda/login-unico.js?v=1.0.0', './manifest.webmanifest', './icon-192.png', './icon-512.png', './posto.jpg', './logo-icone.png', './logo-pichilau.jpg'];
 
 importScripts('./config.js', './sync.js');
